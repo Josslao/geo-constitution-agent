@@ -549,19 +549,19 @@
     // 显示进度条
     document.getElementById('ocrProgress').style.display = 'flex';
     document.getElementById('ocrProgressFill').style.width = '10%';
-    document.getElementById('ocrProgressText').textContent = 'MiniMax模型正在分析图片...';
+    document.getElementById('ocrProgressText').textContent = '通义千问模型正在分析图片...';
     document.getElementById('btnAnalyzeImage').disabled = true;
 
     try {
       // 更新进度
       document.getElementById('ocrProgressFill').style.width = '30%';
-      document.getElementById('ocrProgressText').textContent = '正在调用MiniMax模型识别...';
+      document.getElementById('ocrProgressText').textContent = '正在调用通义千问模型识别...';
 
       const result = await engine.checkImage(uploadedImageFile, targetLang);
 
       // 更新进度
       document.getElementById('ocrProgressFill').style.width = '100%';
-      document.getElementById('ocrProgressText').textContent = 'MiniMax模型分析完成！';
+      document.getElementById('ocrProgressText').textContent = '通义千问模型分析完成！';
 
       setTimeout(() => {
         document.getElementById('ocrProgress').style.display = 'none';

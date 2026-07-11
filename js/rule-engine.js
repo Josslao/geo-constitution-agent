@@ -511,19 +511,19 @@ class SemanticAnalyzer {
   }
 }
 
-// ===== 图片内容分析器（MiniMax Vision API 驱动）=====
+// ===== 图片内容分析器（千问 Vision API 驱动）=====
 class GEOImageAnalyzer {
   constructor() {
     this.supportedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/bmp'];
     this.maxFileSize = 10 * 1024 * 1024; // 10MB
-    // 通过本地代理服务器调用MiniMax API（解决CORS + 保护API Key）
+    // 通过本地代理服务器调用千问API（解决CORS + 保护API Key）
     this.proxyEndpoint = '/api/analyze-image';
     this.healthEndpoint = '/api/health';
-    this.model = 'MiniMax-M3';
+    this.model = 'qwen-vl-max';
   }
 
   /**
-   * 检查代理服务器和MiniMax API是否可用
+   * 检查代理服务器和千问API是否可用
    */
   async checkAvailability() {
     try {
@@ -532,7 +532,7 @@ class GEOImageAnalyzer {
       const data = await response.json();
       return {
         available: data.status === 'ok',
-        minimaxConfigured: data.minimax_configured,
+        qwenConfigured: data.qwen_configured,
         model: data.model
       };
     } catch {
@@ -557,9 +557,9 @@ class GEOImageAnalyzer {
   }
 
   /**
-   * 通过代理服务器调用MiniMax Vision API
+   * 通过代理服务器调用千问 Vision API
    */
-  async _callMiniMaxViaProxy(base64Image, mimeType, targetLang) {
+  async _callQwenViaProxy(base64Image, mimeType, targetLang) {
     const response = await fetch(this.proxyEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -572,7 +572,7 @@ class GEOImageAnalyzer {
 
     const data = await response.json();
 
-    // 检查代理服务器返回的结构化错误
+    // 检查代理服务器返回的结构化错误（包括千问API错误）
     if (data.error) {
       const error = new Error(data.message || data.error);
       error.status_code = data.status_code;
@@ -581,22 +581,15 @@ class GEOImageAnalyzer {
       throw error;
     }
 
-    // 检查MiniMax API返回的错误
-    if (data.base_resp && data.base_resp.status_code && data.base_resp.status_code !== 0) {
-      const error = new Error(`MiniMax API错误: ${data.base_resp.status_msg || data.base_resp.status_code}`);
-      error.status_code = data.base_resp.status_code;
-      throw error;
-    }
-
     if (!data.choices || data.choices.length === 0) {
-      throw new Error('MiniMax API返回结果为空');
+      throw new Error('千问API返回结果为空');
     }
 
     return data.choices[0].message.content;
   }
 
   /**
-   * 解析MiniMax返回的JSON结果
+   * 解析千问API返回的JSON结果
    */
   _parseAPIResult(content) {
     try {
@@ -639,8 +632,8 @@ class GEOImageAnalyzer {
       warnings: [],
       imageInfo: {},
       analysisDetails: {
-        engine: 'MiniMax Vision API',
-        model: 'MiniMax-M3'
+        engine: 'Qwen Vision API (DashScope)',
+        model: 'qwen-vl-max'
       }
     };
 
@@ -660,7 +653,7 @@ class GEOImageAnalyzer {
       return result;
     }
 
-    // 检查代理服务器和MiniMax API可用性
+    // 检查代理服务器和千问API可用性
     const availability = await this.checkAvailability();
     if (!availability.available) {
       result.error = '无法连接代理服务器';
@@ -674,14 +667,14 @@ class GEOImageAnalyzer {
       return result;
     }
 
-    if (!availability.minimaxConfigured) {
-      result.error = 'MiniMax模型未配置';
+    if (!availability.qwenConfigured) {
+      result.error = '千问模型未配置';
       result.warnings.push({
         ruleId: 'IMG-CONFIG-002',
-        name: 'MiniMax API Key未配置',
+        name: '千问API Key未配置',
         level: 'medium',
-        description: '图片分析功能需要MiniMax模型支持，当前代理服务器尚未配置API Key。',
-        suggestion: '请在server.js同目录下创建 .env 文件，写入 MINIMAX_API_KEY=你的Key，然后重启服务。'
+        description: '图片分析功能需要通义千问模型支持，当前代理服务器尚未配置API Key。',
+        suggestion: '请在server.js同目录下创建 .env 文件，写入 QWEN_API_KEY=你的Key，然后重启服务。'
       });
       return result;
     }
@@ -697,8 +690,8 @@ class GEOImageAnalyzer {
       // 转换图片为base64
       const base64Image = await this._fileToBase64(imageFile);
 
-      // 通过代理调用MiniMax Vision API
-      const apiResponse = await this._callMiniMaxViaProxy(base64Image, imageFile.type, targetLang);
+      // 通过代理调用千问 Vision API
+      const apiResponse = await this._callQwenViaProxy(base64Image, imageFile.type, targetLang);
 
       // 解析返回结果
       const parsed = this._parseAPIResult(apiResponse);
@@ -742,7 +735,7 @@ class GEOImageAnalyzer {
         if (parsed.violations && Array.isArray(parsed.violations)) {
           for (const v of parsed.violations) {
             result.violations.push({
-              ruleId: `IMG-MM-${v.type || 'unknown'}`,
+              ruleId: `IMG-QW-${v.type || 'unknown'}`,
               name: v.type || '图片内容违规',
               level: v.severity || 'medium',
               category: 'content',
@@ -757,7 +750,7 @@ class GEOImageAnalyzer {
         if (parsed.warnings && Array.isArray(parsed.warnings)) {
           for (const w of parsed.warnings) {
             result.warnings.push({
-              ruleId: `IMG-MM-W-${w.type || 'unknown'}`,
+              ruleId: `IMG-QW-W-${w.type || 'unknown'}`,
               name: w.type || '图片内容警告',
               level: w.severity || 'low',
               category: 'content',
@@ -783,7 +776,7 @@ class GEOImageAnalyzer {
             ruleId: 'IMG-WARN-001',
             name: '图片中未检测到文字',
             level: 'info',
-            description: 'MiniMax模型分析后未在图片中检测到文字内容。可能是纯图片、图表或图形化设计。',
+            description: '千问模型分析后未在图片中检测到文字内容。可能是纯图片、图表或图形化设计。',
             suggestion: '如图片包含视觉误导内容，请参考下方的视觉元素分析结果。'
           });
         }
@@ -791,11 +784,11 @@ class GEOImageAnalyzer {
         // 视觉元素分析结果
         if (parsed.visual_notes && parsed.visual_notes.length > 0) {
           result.warnings.push({
-            ruleId: 'IMG-MM-VISUAL',
+            ruleId: 'IMG-QW-VISUAL',
             name: '图片视觉元素分析',
             level: 'low',
             category: 'content',
-            description: `MiniMax模型视觉分析：${parsed.visual_notes}`,
+            description: `千问模型视觉分析：${parsed.visual_notes}`,
             suggestion: '根据视觉分析结果判断图片内容是否合规。'
           });
         }
@@ -809,31 +802,31 @@ class GEOImageAnalyzer {
       result.success = true;
     } catch (error) {
       // 根据错误类型提供不同的提示
-      if (error.status_code === 2056) {
-        // Token Plan配额用尽
-        result.error = `MiniMax API配额已用尽：${error.message}`;
+      if (error.status_code === 429) {
+        // 配额用尽
+        result.error = `千问API配额不足：${error.message}`;
         result.warnings.push({
           ruleId: 'IMG-ERR-QUOTA',
-          name: 'MiniMax模型配额不足',
+          name: '千问模型配额不足',
           level: 'high',
-          description: `您的Token Plan用量已达到上限。${error.suggestion || ''}`,
-          suggestion: '请前往MiniMax平台升级套餐或购买积分，然后重新分析图片。或在下方文本框手动输入图片中的文字进行检测。'
+          description: `API配额不足。${error.suggestion || ''}`,
+          suggestion: '请前往阿里云控制台查看DashScope用量并充值，然后重新分析图片。或在下方文本框手动输入图片中的文字进行检测。'
         });
-      } else if (error.status_code === 2061) {
-        // 模型不支持
-        result.error = `模型不可用：${error.message}`;
+      } else if (error.status_code === 403) {
+        // 访问被拒绝
+        result.error = `千问API访问被拒绝：${error.message}`;
         result.warnings.push({
           ruleId: 'IMG-ERR-MODEL',
-          name: 'MiniMax模型不可用',
+          name: '千问模型不可用',
           level: 'high',
-          description: `当前API Key不支持此模型。${error.suggestion || ''}`,
-          suggestion: '请检查API Key的套餐类型，或更换支持的模型。'
+          description: `访问被拒绝。${error.suggestion || ''}`,
+          suggestion: '请检查API Key是否有效，以及是否有权限使用 qwen-vl-max 模型。'
         });
       } else {
         result.error = `图片分析失败：${error.message}`;
         result.warnings.push({
           ruleId: 'IMG-ERR-001',
-          name: 'MiniMax模型分析失败',
+          name: '千问模型分析失败',
           level: 'medium',
           description: `图片分析失败：${error.message}。可能是网络问题、API配置问题或图片格式不支持。`,
           suggestion: '请检查网络连接和API配置，或手动输入图片中的文字内容进行检测。'

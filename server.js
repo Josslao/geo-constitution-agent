@@ -1,17 +1,17 @@
 /**
  * ============================================
- * GEO宪法智能体 - MiniMax API 代理服务器
- * Proxy Server for MiniMax Vision API
+ * GEO宪法智能体 - 通义千问 API 代理服务器
+ * Proxy Server for Qwen Vision API (DashScope)
  * ============================================
  * 用途：
  * 1. 解决浏览器CORS跨域限制
- * 2. 安全保管MiniMax API Key（不在前端暴露）
- * 3. 转发图片分析请求到MiniMax API
+ * 2. 安全保管千问API Key（不在前端暴露）
+ * 3. 转发图片分析请求到通义千问 DashScope API
  * 4. 同时提供静态文件服务
  *
  * 使用方式：
- *   MINIMAX_API_KEY=你的API Key node server.js
- *   或创建 .env 文件写入 MINIMAX_API_KEY=你的Key
+ *   QWEN_API_KEY=你的API Key node server.js
+ *   或创建 .env 文件写入 QWEN_API_KEY=你的Key
  *
  * 无需安装任何依赖，纯Node.js内置模块
  * ============================================
@@ -24,10 +24,9 @@ const path = require('path');
 
 // ===== 配置 =====
 const PORT = process.env.PORT || 3000;
-const MINIMAX_API_KEY = process.env.MINIMAX_API_KEY || '';
-const MINIMAX_API_URL = 'api.minimax.chat';
-const MINIMAX_API_PATH = '/v1/text/chatcompletion_v2';
-const MINIMAX_MODEL = 'MiniMax-M3';
+const QWEN_API_URL = 'dashscope.aliyuncs.com';
+const QWEN_API_PATH = '/compatible-mode/v1/chat/completions';
+const QWEN_MODEL = 'qwen-vl-max';
 
 // ===== 尝试加载.env文件 =====
 function loadEnvFile() {
@@ -42,15 +41,15 @@ function loadEnvFile() {
       if (eqIdx === -1) continue;
       const key = trimmed.substring(0, eqIdx).trim();
       const value = trimmed.substring(eqIdx + 1).trim();
-      if (key === 'MINIMAX_API_KEY' && !process.env.MINIMAX_API_KEY) {
-        process.env.MINIMAX_API_KEY = value;
+      if (key === 'QWEN_API_KEY' && !process.env.QWEN_API_KEY) {
+        process.env.QWEN_API_KEY = value;
       }
     }
   }
 }
 loadEnvFile();
 
-const API_KEY = process.env.MINIMAX_API_KEY || MINIMAX_API_KEY;
+const API_KEY = process.env.QWEN_API_KEY || '';
 
 // ===== MIME类型映射 =====
 const MIME_TYPES = {
@@ -96,13 +95,13 @@ function serveStatic(req, res) {
   });
 }
 
-// ===== MiniMax API代理 =====
-function proxyToMiniMax(req, res) {
+// ===== 千问API代理 =====
+function proxyToQwen(req, res) {
   if (!API_KEY) {
     res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      error: 'MiniMax API Key未配置',
-      message: '请在server.js同目录下创建.env文件，写入 MINIMAX_API_KEY=你的Key，或通过环境变量 MINIMAX_API_KEY 传入'
+      error: '千问API Key未配置',
+      message: '请在server.js同目录下创建.env文件，写入 QWEN_API_KEY=你的Key，或通过环境变量 QWEN_API_KEY 传入'
     }));
     return;
   }
@@ -120,12 +119,12 @@ function proxyToMiniMax(req, res) {
         return;
       }
 
-      // 构建MiniMax API请求
+      // 构建千问API请求（OpenAI兼容格式）
       const systemPrompt = buildSystemPrompt(target_lang);
       const dataUrl = `data:${mime_type || 'image/jpeg'};base64,${image_base64}`;
 
       const payload = JSON.stringify({
-        model: MINIMAX_MODEL,
+        model: QWEN_MODEL,
         messages: [
           {
             role: 'system',
@@ -150,9 +149,9 @@ function proxyToMiniMax(req, res) {
       });
 
       const options = {
-        hostname: MINIMAX_API_URL,
+        hostname: QWEN_API_URL,
         port: 443,
-        path: MINIMAX_API_PATH,
+        path: QWEN_API_PATH,
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${API_KEY}`,
@@ -171,37 +170,48 @@ function proxyToMiniMax(req, res) {
             'Access-Control-Allow-Origin': '*'
           });
 
-          // 检查MiniMax API返回的错误码
+          // 检查千问API返回的错误
           try {
             const parsed = JSON.parse(responseData);
-            if (parsed.base_resp && parsed.base_resp.status_code) {
-              const statusCode = parsed.base_resp.status_code;
-              const statusMsg = parsed.base_resp.status_msg || '';
 
-              // 2056: Token Plan用量上限
-              if (statusCode === 2056) {
-                const errorResponse = JSON.stringify({
-                  error: 'MiniMax API配额已用尽',
-                  status_code: 2056,
-                  message: '您的Token Plan用量已达到上限，请升级套餐或购买积分后重试。',
-                  suggestion: '请前往MiniMax平台查看用量情况：https://platform.minimaxi.com/',
+            // DashScope OpenAI兼容格式的错误返回
+            if (parsed.error) {
+              const errorObj = parsed.error;
+              const errorCode = errorObj.code || '';
+              const errorMsg = errorObj.message || '';
+
+              // 访问被拒绝
+              if (errorCode === 'access_denied' || proxyRes.statusCode === 403) {
+                res.end(JSON.stringify({
+                  error: '千问API访问被拒绝',
+                  status_code: 403,
+                  message: `访问被拒绝：${errorMsg}`,
+                  suggestion: '请检查API Key是否有效，以及是否有权限使用 qwen-vl-max 模型。'
+                }));
+                return;
+              }
+
+              // 配额用尽
+              if (errorMsg.includes('quota') || errorMsg.includes('余额') || errorMsg.includes('配额') || proxyRes.statusCode === 429) {
+                res.end(JSON.stringify({
+                  error: '千问API配额不足',
+                  status_code: 429,
+                  message: `API配额不足：${errorMsg}`,
+                  suggestion: '请前往阿里云控制台查看DashScope用量并充值：https://dashscope.console.aliyun.com/',
                   fallback_available: true
-                });
-                res.end(errorResponse);
+                }));
                 return;
               }
 
-              // 2061: 模型不支持
-              if (statusCode === 2061) {
-                const errorResponse = JSON.stringify({
-                  error: '当前模型不可用',
-                  status_code: 2061,
-                  message: statusMsg,
-                  suggestion: '请检查API Key的套餐类型是否支持当前模型'
-                });
-                res.end(errorResponse);
-                return;
-              }
+              // 其他API错误
+              res.end(JSON.stringify({
+                error: '千问API错误',
+                status_code: proxyRes.statusCode,
+                message: errorMsg,
+                code: errorCode,
+                suggestion: '请检查API Key和请求参数是否正确。'
+              }));
+              return;
             }
           } catch (e) {
             // JSON解析失败，直接返回原始数据
@@ -214,7 +224,7 @@ function proxyToMiniMax(req, res) {
       proxyReq.on('error', err => {
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
-          error: 'MiniMax API请求失败',
+          error: '千问API请求失败',
           message: err.message
         }));
       });
@@ -285,8 +295,8 @@ function healthCheck(req, res) {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({
     status: 'ok',
-    minimax_configured: !!API_KEY,
-    model: MINIMAX_MODEL,
+    qwen_configured: !!API_KEY,
+    model: QWEN_MODEL,
     timestamp: new Date().toISOString()
   }));
 }
@@ -309,7 +319,7 @@ const server = http.createServer((req, res) => {
 
   // API路由
   if (url.pathname === '/api/analyze-image' && req.method === 'POST') {
-    proxyToMiniMax(req, res);
+    proxyToQwen(req, res);
     return;
   }
 
@@ -327,14 +337,15 @@ server.listen(PORT, () => {
   console.log('  GEO宪法智能体 - 代理服务器已启动');
   console.log('========================================');
   console.log(`  访问地址: http://localhost:${PORT}`);
-  console.log(`  MiniMax API: ${API_KEY ? '已配置' : '未配置'}`);
+  console.log(`  千问API: ${API_KEY ? '已配置' : '未配置'}`);
+  console.log(`  使用模型: ${QWEN_MODEL}`);
   if (!API_KEY) {
     console.log('');
-    console.log('  ⚠️  MiniMax API Key未配置！');
+    console.log('  ⚠️  千问API Key未配置！');
     console.log('  请在当前目录创建 .env 文件，写入:');
-    console.log('  MINIMAX_API_KEY=你的API Key');
+    console.log('  QWEN_API_KEY=你的API Key');
     console.log('  或通过环境变量启动:');
-    console.log('  MINIMAX_API_KEY=你的API Key node server.js');
+    console.log('  QWEN_API_KEY=你的API Key node server.js');
   }
   console.log('========================================');
 });
