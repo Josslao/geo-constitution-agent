@@ -548,19 +548,20 @@
 
     // 显示进度条
     document.getElementById('ocrProgress').style.display = 'flex';
-    document.getElementById('ocrProgressFill').style.width = '0%';
-    document.getElementById('ocrProgressText').textContent = '正在加载OCR引擎...';
+    document.getElementById('ocrProgressFill').style.width = '10%';
+    document.getElementById('ocrProgressText').textContent = 'MiniMax模型正在分析图片...';
     document.getElementById('btnAnalyzeImage').disabled = true;
 
     try {
       // 更新进度
-      document.getElementById('ocrProgressText').textContent = '正在识别文字...';
+      document.getElementById('ocrProgressFill').style.width = '30%';
+      document.getElementById('ocrProgressText').textContent = '正在调用MiniMax模型识别...';
 
       const result = await engine.checkImage(uploadedImageFile, targetLang);
 
       // 更新进度
       document.getElementById('ocrProgressFill').style.width = '100%';
-      document.getElementById('ocrProgressText').textContent = '识别完成！';
+      document.getElementById('ocrProgressText').textContent = 'MiniMax模型分析完成！';
 
       setTimeout(() => {
         document.getElementById('ocrProgress').style.display = 'none';

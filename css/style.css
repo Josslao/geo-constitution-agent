@@ -620,6 +620,26 @@ body {
 .ip-display .ip-fallback { color: var(--muted); font-size: 13px; }
 
 /* ===== 图片上传区域 ===== */
+.minimax-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: rgba(0, 168, 150, 0.08);
+  border: 1px solid rgba(0, 168, 150, 0.25);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--accent2);
+  margin-bottom: 10px;
+}
+.minimax-badge svg {
+  flex-shrink: 0;
+}
+.minimax-badge strong {
+  font-weight: 600;
+}
+
+/* ===== 图片上传区域 ===== */
 .image-upload-area {
   border: 2px dashed var(--rule2);
   border-radius: var(--radius-md);

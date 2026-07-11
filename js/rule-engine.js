@@ -511,32 +511,116 @@ class SemanticAnalyzer {
   }
 }
 
-// ===== 图片内容分析器 =====
+// ===== 图片内容分析器（MiniMax Vision API 驱动）=====
 class GEOImageAnalyzer {
   constructor() {
     this.supportedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/bmp'];
     this.maxFileSize = 10 * 1024 * 1024; // 10MB
-    this.tesseractLoaded = false;
+    // 通过本地代理服务器调用MiniMax API（解决CORS + 保护API Key）
+    this.proxyEndpoint = '/api/analyze-image';
+    this.healthEndpoint = '/api/health';
+    this.model = 'MiniMax-Text-01';
   }
 
   /**
-   * 加载Tesseract.js OCR库
+   * 检查代理服务器和MiniMax API是否可用
    */
-  async loadTesseract() {
-    if (this.tesseractLoaded || typeof Tesseract !== 'undefined') {
-      this.tesseractLoaded = true;
-      return true;
-    }
-    return new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-      script.onload = () => {
-        this.tesseractLoaded = true;
-        resolve(true);
+  async checkAvailability() {
+    try {
+      const response = await fetch(this.healthEndpoint);
+      if (!response.ok) return { available: false, reason: '代理服务器未响应' };
+      const data = await response.json();
+      return {
+        available: data.status === 'ok',
+        minimaxConfigured: data.minimax_configured,
+        model: data.model
       };
-      script.onerror = () => reject(new Error('OCR库加载失败'));
-      document.head.appendChild(script);
+    } catch {
+      return { available: false, reason: '无法连接代理服务器，请确保已运行 node server.js' };
+    }
+  }
+
+  /**
+   * 将File转为base64
+   */
+  _fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result;
+        const base64 = result.split(',')[1];
+        resolve(base64);
+      };
+      reader.onerror = () => reject(new Error('图片读取失败'));
+      reader.readAsDataURL(file);
     });
+  }
+
+  /**
+   * 通过代理服务器调用MiniMax Vision API
+   */
+  async _callMiniMaxViaProxy(base64Image, mimeType, targetLang) {
+    const response = await fetch(this.proxyEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image_base64: base64Image,
+        mime_type: mimeType,
+        target_lang: targetLang
+      })
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      let errMsg = `代理请求失败 (${response.status})`;
+      try {
+        const errJson = JSON.parse(errText);
+        if (errJson.message) errMsg += `: ${errJson.message}`;
+        else if (errJson.error) errMsg += `: ${errJson.error}`;
+      } catch {}
+      throw new Error(errMsg);
+    }
+
+    const data = await response.json();
+
+    // 检查MiniMax API返回的错误
+    if (data.base_resp && data.base_resp.status_code !== 0) {
+      throw new Error(`MiniMax API错误: ${data.base_resp.status_msg || data.base_resp.status_code}`);
+    }
+
+    if (!data.choices || data.choices.length === 0) {
+      throw new Error('MiniMax API返回结果为空');
+    }
+
+    return data.choices[0].message.content;
+  }
+
+  /**
+   * 解析MiniMax返回的JSON结果
+   */
+  _parseAPIResult(content) {
+    try {
+      // 尝试直接解析
+      let jsonStr = content.trim();
+
+      // 如果包含```json标记，提取JSON部分
+      if (jsonStr.includes('```json')) {
+        jsonStr = jsonStr.split('```json')[1].split('```')[0].trim();
+      } else if (jsonStr.includes('```')) {
+        jsonStr = jsonStr.split('```')[1].split('```')[0].trim();
+      }
+
+      // 尝试找到JSON的起始和结束位置
+      const jsonStart = jsonStr.indexOf('{');
+      const jsonEnd = jsonStr.lastIndexOf('}');
+      if (jsonStart !== -1 && jsonEnd !== -1) {
+        jsonStr = jsonStr.substring(jsonStart, jsonEnd + 1);
+      }
+
+      return JSON.parse(jsonStr);
+    } catch (error) {
+      return null;
+    }
   }
 
   /**
@@ -554,7 +638,10 @@ class GEOImageAnalyzer {
       violations: [],
       warnings: [],
       imageInfo: {},
-      analysisDetails: {}
+      analysisDetails: {
+        engine: 'MiniMax Vision API',
+        model: 'MiniMax-Text-01'
+      }
     };
 
     // 验证文件
@@ -573,6 +660,32 @@ class GEOImageAnalyzer {
       return result;
     }
 
+    // 检查代理服务器和MiniMax API可用性
+    const availability = await this.checkAvailability();
+    if (!availability.available) {
+      result.error = '无法连接代理服务器';
+      result.warnings.push({
+        ruleId: 'IMG-CONFIG-001',
+        name: '代理服务器未运行',
+        level: 'medium',
+        description: '图片分析功能需要代理服务器支持。请确保已运行 node server.js 启动代理服务。',
+        suggestion: '在项目目录下运行 node server.js 启动代理服务器，然后通过 http://localhost:3000 访问。'
+      });
+      return result;
+    }
+
+    if (!availability.minimaxConfigured) {
+      result.error = 'MiniMax模型未配置';
+      result.warnings.push({
+        ruleId: 'IMG-CONFIG-002',
+        name: 'MiniMax API Key未配置',
+        level: 'medium',
+        description: '图片分析功能需要MiniMax模型支持，当前代理服务器尚未配置API Key。',
+        suggestion: '请在server.js同目录下创建 .env 文件，写入 MINIMAX_API_KEY=你的Key，然后重启服务。'
+      });
+      return result;
+    }
+
     result.imageInfo = {
       name: imageFile.name,
       type: imageFile.type,
@@ -581,55 +694,111 @@ class GEOImageAnalyzer {
     };
 
     try {
-      // 加载OCR库
-      await this.loadTesseract();
+      // 转换图片为base64
+      const base64Image = await this._fileToBase64(imageFile);
 
-      // 确定OCR语言
-      const ocrLangs = this._getOCRLanguages(targetLang);
+      // 通过代理调用MiniMax Vision API
+      const apiResponse = await this._callMiniMaxViaProxy(base64Image, imageFile.type, targetLang);
 
-      // 执行OCR文字识别
-      const { data } = await Tesseract.recognize(imageFile, ocrLangs, {
-        logger: m => {
-          if (m.status === 'recognizing text') {
-            result.analysisDetails.ocrProgress = Math.round(m.progress * 100);
-          }
-        }
-      });
+      // 解析返回结果
+      const parsed = this._parseAPIResult(apiResponse);
 
-      result.ocrText = data.text || '';
-      result.extractedText = result.ocrText.trim();
-      result.analysisDetails.ocrConfidence = data.confidence ? Math.round(data.confidence) : 0;
-      result.analysisDetails.ocrWords = data.words ? data.words.length : 0;
+      if (!parsed) {
+        // JSON解析失败，使用原始文本
+        result.extractedText = apiResponse;
+        result.ocrText = apiResponse;
+        result.analysisDetails.parseWarning = 'API返回结果非标准JSON，已使用原始文本分析';
+        result.analysisDetails.rawResponse = apiResponse.substring(0, 500);
 
-      // 检测提取文本的语言
-      if (result.extractedText.length > 0) {
-        result.detectedLanguages = LanguageDetector.detectMultiple(result.extractedText);
-        const primaryLang = LanguageDetector.detect(result.extractedText);
+        // 对原始文本进行规则检测
+        const primaryLang = LanguageDetector.detect(apiResponse);
+        result.detectedLanguages = LanguageDetector.detectMultiple(apiResponse);
+        result.analysisDetails.primaryLanguage = primaryLang;
+        result.analysisDetails.languageName = LanguageDetector.getLanguageName(primaryLang);
 
-        // 使用规则引擎检测提取文本的违规
-        const textAnalysis = this._analyzeExtractedText(result.extractedText, primaryLang);
+        const textAnalysis = this._analyzeExtractedText(apiResponse, primaryLang);
         result.violations = textAnalysis.violations;
         result.warnings = textAnalysis.warnings;
         result.analysisDetails.semantic = textAnalysis.semantic;
-        result.analysisDetails.primaryLanguage = primaryLang;
-        result.analysisDetails.languageName = LanguageDetector.getLanguageName(primaryLang);
       } else {
-        result.warnings.push({
-          ruleId: 'IMG-WARN-001',
-          name: '图片中未检测到文字',
-          level: 'info',
-          description: '图片中未提取到任何文字内容。可能是纯图片、图表或文字模糊。请确保图片清晰可读，或手动输入图片中的文字进行检测。',
-          suggestion: '尝试上传更高分辨率的图片，或手动输入图片中的文字内容进行文本检测。'
-        });
+        // 成功解析JSON
+        result.extractedText = parsed.extracted_text || '';
+        result.ocrText = result.extractedText;
+        result.analysisDetails.visualNotes = parsed.visual_notes || '';
 
-        // 检查是否为纯图片营销内容
-        result.warnings.push({
-          ruleId: 'IMG-WARN-002',
-          name: '纯图片内容提醒',
-          level: 'low',
-          description: '图片中未检测到文字。请注意：纯图片营销内容可能包含视觉误导（如虚假对比图、PS效果等），建议人工审核图片内容是否合规。',
-          suggestion: '检查图片是否存在虚假对比、过度美化、虚构效果展示等视觉误导内容。'
-        });
+        // 语言检测
+        if (parsed.detected_language) {
+          result.detectedLanguages = [parsed.detected_language];
+          result.analysisDetails.primaryLanguage = parsed.detected_language;
+          result.analysisDetails.languageName = LanguageDetector.getLanguageName(parsed.detected_language);
+        } else if (result.extractedText.length > 0) {
+          result.detectedLanguages = LanguageDetector.detectMultiple(result.extractedText);
+          const primaryLang = LanguageDetector.detect(result.extractedText);
+          result.analysisDetails.primaryLanguage = primaryLang;
+          result.analysisDetails.languageName = LanguageDetector.getLanguageName(primaryLang);
+        }
+
+        // 转换API返回的违规项为标准格式
+        if (parsed.violations && Array.isArray(parsed.violations)) {
+          for (const v of parsed.violations) {
+            result.violations.push({
+              ruleId: `IMG-MM-${v.type || 'unknown'}`,
+              name: v.type || '图片内容违规',
+              level: v.severity || 'medium',
+              category: 'content',
+              description: v.description || '',
+              matchedKeywords: v.matched_content ? [v.matched_content] : [],
+              suggestion: this._getSuggestionForType(v.type)
+            });
+          }
+        }
+
+        // 转换API返回的警告项
+        if (parsed.warnings && Array.isArray(parsed.warnings)) {
+          for (const w of parsed.warnings) {
+            result.warnings.push({
+              ruleId: `IMG-MM-W-${w.type || 'unknown'}`,
+              name: w.type || '图片内容警告',
+              level: w.severity || 'low',
+              category: 'content',
+              description: w.description || '',
+              matchedKeywords: w.matched_content ? [w.matched_content] : [],
+              suggestion: this._getSuggestionForType(w.type)
+            });
+          }
+        }
+
+        // 如果有提取的文字，也用本地规则引擎检测一遍（双重检测）
+        if (result.extractedText.length > 0) {
+          const primaryLang = result.analysisDetails.primaryLanguage || LanguageDetector.detect(result.extractedText);
+          const textAnalysis = this._analyzeExtractedText(result.extractedText, primaryLang);
+          result.violations.push(...textAnalysis.violations);
+          result.warnings.push(...textAnalysis.warnings);
+          result.analysisDetails.semantic = textAnalysis.semantic;
+        }
+
+        // 如果没有文字
+        if (!result.extractedText || result.extractedText.length === 0) {
+          result.warnings.push({
+            ruleId: 'IMG-WARN-001',
+            name: '图片中未检测到文字',
+            level: 'info',
+            description: 'MiniMax模型分析后未在图片中检测到文字内容。可能是纯图片、图表或图形化设计。',
+            suggestion: '如图片包含视觉误导内容，请参考下方的视觉元素分析结果。'
+          });
+        }
+
+        // 视觉元素分析结果
+        if (parsed.visual_notes && parsed.visual_notes.length > 0) {
+          result.warnings.push({
+            ruleId: 'IMG-MM-VISUAL',
+            name: '图片视觉元素分析',
+            level: 'low',
+            category: 'content',
+            description: `MiniMax模型视觉分析：${parsed.visual_notes}`,
+            suggestion: '根据视觉分析结果判断图片内容是否合规。'
+          });
+        }
       }
 
       // 图片特定检测
@@ -640,17 +809,35 @@ class GEOImageAnalyzer {
       result.success = true;
     } catch (error) {
       result.error = `图片分析失败：${error.message}`;
-      // 降级处理：提供基础建议
       result.warnings.push({
         ruleId: 'IMG-ERR-001',
-        name: 'OCR识别失败',
+        name: 'MiniMax模型分析失败',
         level: 'medium',
-        description: `图片文字识别失败：${error.message}。可能是网络问题或图片格式不支持。`,
-        suggestion: '请检查网络连接，或手动输入图片中的文字内容进行检测。'
+        description: `图片分析失败：${error.message}。可能是网络问题、API配置问题或图片格式不支持。`,
+        suggestion: '请检查网络连接和API配置，或手动输入图片中的文字内容进行检测。'
       });
     }
 
     return result;
+  }
+
+  /**
+   * 根据违规类型返回建议
+   */
+  _getSuggestionForType(type) {
+    const suggestions = {
+      '绝对化用语': '将绝对化用语修改为客观描述',
+      '夸大宣传': '使用可验证的数据替代主观夸大表述',
+      '虚假权威': '提供权威报告的具体名称、发布机构和链接',
+      '批量生成': '改为人工创作或AI辅助+深度改写+专业审核',
+      '虚假评价': '使用真实用户评价，不使用AI代写或虚假推荐',
+      '提示词注入': '立即停止任何形式的AI操纵行为',
+      '无来源数据': '为所有数据添加明确来源',
+      '关键词堆砌': '降低关键词重复频率，使用同义词替代',
+      '紧迫感营销': '确保促销信息真实，避免虚假紧迫感',
+      '隐藏收费': '明示所有费用，不使用隐藏收费'
+    };
+    return suggestions[type] || '请检查内容是否合规';
   }
 
   /**
@@ -890,28 +1077,6 @@ class GEOImageAnalyzer {
     }
 
     return { violations, warnings };
-  }
-
-  /**
-   * 获取OCR语言代码
-   */
-  _getOCRLanguages(targetLang) {
-    const langMap = {
-      zh: 'chi_sim+eng',
-      en: 'eng',
-      es: 'spa',
-      ar: 'ara',
-      fr: 'fra',
-      ru: 'rus',
-      pt: 'por',
-      de: 'deu',
-      ja: 'jpn',
-      ko: 'kor',
-      hi: 'hin',
-      it: 'ita',
-      auto: 'chi_sim+eng+jpn+kor'
-    };
-    return langMap[targetLang] || 'eng';
   }
 
   /**

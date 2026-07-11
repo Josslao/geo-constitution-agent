@@ -281,7 +281,11 @@
 
 <!-- 图片上传区域 -->
 <div class="checker-section" style="margin-top:20px;">
-<label>图片内容分析（OCR文字提取+违规检测）</label>
+<label>图片内容分析（违规检测）</label>
+<div class="minimax-badge">
+<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="6" stroke="currentColor" stroke-width="1.2"/><path d="M4 7L6 9L10 5" stroke="currentColor" stroke-width="1.2"/></svg>
+<span>图片识别由 <strong>MiniMax模型</strong> 处理 · 支持多语言文字识别与视觉内容合规分析</span>
+</div>
 <div class="image-upload-area" id="imageUploadArea">
 <div class="upload-placeholder">
 <svg width="48" height="48" viewBox="0 0 48 48" fill="none" opacity="0.4">
@@ -291,7 +295,7 @@
 </svg>
 <p>点击上传图片或拖拽图片到此处</p>
 <p style="font-size:11px;color:var(--muted2);">支持 PNG/JPG/WEBP/GIF/BMP · 最大10MB</p>
-<p style="font-size:11px;color:var(--accent2);margin-top:4px;">支持12种语言的OCR文字识别</p>
+<p style="font-size:11px;color:var(--accent2);margin-top:4px;">由 MiniMax 模型进行智能识别和违规检测</p>
 </div>
 <input type="file" id="imageFileInput" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/bmp" style="display:none;">
 </div>
