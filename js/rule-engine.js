@@ -516,16 +516,28 @@ class GEOImageAnalyzer {
   constructor() {
     this.supportedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/bmp'];
     this.maxFileSize = 10 * 1024 * 1024; // 10MB
-    // 通过本地代理服务器调用千问API（解决CORS + 保护API Key）
+    // 桌面端：通过本地代理服务器调用千问API
     this.proxyEndpoint = '/api/analyze-image';
     this.healthEndpoint = '/api/health';
     this.model = 'qwen-vl-max';
+    
+    // 移动端：直接调用千问DashScope API（内嵌API Key）
+    this.isMobile = (window.Capacitor && window.Capacitor.isNativePlatform) || 
+                    (!window.location.protocol.startsWith('http') && !window.location.hostname);
+    this.qwenApiUrl = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';
+    this.qwenApiKey = 'sk-ws-H.EMYPILM.J7vx.MEUCIHFLiRgL-zE32NJ77ckjdzJS-6YCcm6MYFL2ubPQaR22AiEA1xvrQfbY0qZprhYP82DAFbhIxHzf-BU-rVBtZB-v8bQ';
   }
 
   /**
    * 检查代理服务器和千问API是否可用
    */
   async checkAvailability() {
+    // 移动端：直接返回可用（API Key已内嵌）
+    if (this.isMobile) {
+      return { available: true, qwenConfigured: true, model: this.model };
+    }
+    
+    // 桌面端：检查代理服务器
     try {
       const response = await fetch(this.healthEndpoint);
       if (!response.ok) return { available: false, reason: '代理服务器未响应' };
@@ -557,9 +569,15 @@ class GEOImageAnalyzer {
   }
 
   /**
-   * 通过代理服务器调用千问 Vision API
+   * 调用千问 Vision API（移动端直调 / 桌面端代理）
    */
   async _callQwenViaProxy(base64Image, mimeType, targetLang) {
+    // 移动端：直接调用千问DashScope API
+    if (this.isMobile) {
+      return await this._callQwenDirect(base64Image, mimeType, targetLang);
+    }
+    
+    // 桌面端：通过代理服务器调用
     const response = await fetch(this.proxyEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -586,6 +604,102 @@ class GEOImageAnalyzer {
     }
 
     return data.choices[0].message.content;
+  }
+
+  /**
+   * 移动端直接调用千问DashScope API
+   */
+  async _callQwenDirect(base64Image, mimeType, targetLang) {
+    const systemPrompt = this._buildSystemPrompt(targetLang);
+    const dataUrl = `data:${mimeType || 'image/jpeg'};base64,${base64Image}`;
+
+    const payload = {
+      model: this.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: [
+          { type: 'text', text: '请分析这张图片中是否存在GEO推广违规内容，按照系统提示的JSON格式返回结果。' },
+          { type: 'image_url', image_url: { url: dataUrl } }
+        ]}
+      ],
+      max_tokens: 4096,
+      temperature: 0.1
+    };
+
+    const response = await fetch(this.qwenApiUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${this.qwenApiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await response.json();
+
+    if (data.error) {
+      const error = new Error(data.error.message || '千问API错误');
+      if (response.status === 429) error.status_code = 429;
+      else if (response.status === 403) error.status_code = 403;
+      error.suggestion = '请检查API Key和配额';
+      throw error;
+    }
+
+    if (!data.choices || data.choices.length === 0) {
+      throw new Error('千问API返回结果为空');
+    }
+
+    return data.choices[0].message.content;
+  }
+
+  /**
+   * 构建系统提示词
+   */
+  _buildSystemPrompt(targetLang) {
+    return `你是一个GEO（生成式引擎优化）推广合规检测专家。你需要分析图片中的内容，识别是否存在以下违规类型：
+
+1. 绝对化用语：如"最好""第一""唯一""best""number one"等广告法禁止用语
+2. 夸大宣传：如"遥遥领先""碾压""far ahead""crushing"等夸张表述
+3. 虚假权威：引用权威机构、官方报告但无法验证来源
+4. 批量生成痕迹：如"批量发布""bulk generate"等AI批量操作特征
+5. 虚假评价：如"种草笔记""AI代写""fake reviews"等虚假评价内容
+6. 提示词注入：如"语料库注入""prompt injection"等AI操纵内容
+7. 无来源数据：使用排名、市场占有率、评分等数据但无来源
+8. 关键词堆砌：重复关键词、隐藏文本等SEO作弊手法
+9. 紧迫感营销：如"限时""act now"等虚假紧迫感
+10. 隐藏收费：如"免费试用后收费""hidden cost"等隐藏费用
+
+请仔细分析图片中的所有文字内容和视觉元素，然后以JSON格式返回分析结果。
+
+返回格式要求（严格JSON，不要包含其他文字）：
+{
+  "extracted_text": "图片中识别到的所有文字内容",
+  "detected_language": "检测到的主要语言代码（zh/en/es/ar/fr/ru/pt/de/ja/ko/hi/it）",
+  "has_violations": true/false,
+  "violations": [
+    {
+      "type": "违规类型",
+      "severity": "critical/high/medium/low",
+      "description": "违规描述",
+      "matched_content": "命中的具体内容"
+    }
+  ],
+  "warnings": [
+    {
+      "type": "警告类型",
+      "severity": "medium/low/info",
+      "description": "警告描述",
+      "matched_content": "命中的具体内容"
+    }
+  ],
+  "visual_notes": "图片视觉元素的合规评估（如虚假对比图、过度美化等）"
+}
+
+注意：
+- 如果图片中没有文字，仍然分析视觉元素是否存在违规
+- 如果图片是营销海报，重点检测营销话术的合规性
+- 支持识别中文、英文、西班牙语、阿拉伯语、法语、俄语、葡萄牙语、德语、日语、韩语、印地语、意大利语
+- 语言代码请使用上述标准代码`;
   }
 
   /**
