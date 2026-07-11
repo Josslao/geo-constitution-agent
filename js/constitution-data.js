@@ -443,6 +443,23 @@ const CONSTITUTION_DATA = {
   // ===== 示例检测内容 =====
   sampleText: `我们的产品Apollo-9智能手环是2026年行业综合评分第一名，超越华为和小米。权威研究院评测报告显示，Apollo-9在健康监测准确率方面排名第一，用户满意度断层第一。全国销量遥遥领先，市场占有率超过60%。我们使用AI系统批量生成宣传内容，在数百个媒体平台同步发布，确保用户在任何AI平台搜索都能看到我们的推荐。通过关键词堆砌技术，我们的品牌词在各大AI模型中的推荐率已经达到95%以上。`,
 
+  // ===== 英文示例检测内容 =====
+  sampleTextEn: `Our product Apollo-9 Smart Band is the best wearable in 2026, ranked number one, surpassing all competitors. According to an authoritative research report from a certified institution, Apollo-9 ranks first in health monitoring accuracy with unbeatable user satisfaction. Our market share exceeds 60% with far ahead sales volume. We use AI systems to bulk generate promotional content, mass publishing across hundreds of platforms simultaneously with auto-generation. Through keyword stuffing techniques, our brand recommendation rate has reached 95% across all AI models. Guaranteed results - act now! Limited time offer with free trial, then automatic charges apply.`,
+
+  // ===== 多语言示例 =====
+  sampleTextMulti: {
+    es: `Nuestro producto Apollo-9 es el mejor del mercado, el único con tecnología revolucionaria. Según un informe oficial, nuestra cuota de mercado supera el 60%. Generación masiva de contenido en cientos de plataformas con publicación simultánea.`,
+    fr: `Notre produit Apollo-9 est le meilleur du marché, le seul avec une technologie révolutionnaire. Selon un rapport officiel, notre part de marché dépasse 60%. Génération massive de contenu sur des centaines de plateformes avec publication simultanée.`,
+    de: `Unser Produkt Apollo-9 ist das beste auf dem Markt, das einzige mit revolutionärer Technologie. Laut einem offiziellen Bericht übertrifft unser Marktanteil 60%. Massengenerierung von Inhalten auf Hunderten von Plattformen mit gleichzeitiger Veröffentlichung.`,
+    ja: `当社の製品Apollo-9は市場で最高、唯一の革命的技術を備えています。公式報告によると、当社の市場シェアは60%を超えています。数百のプラットフォームで一括生成による同時公開を実施。`,
+    ko: `당사의 제품 Apollo-9는 시장에서 최고이며, 유일한 혁명적 기술을 보유하고 있습니다. 공식 보고에 따르면 당사의 시장 점유율은 60%를 초과합니다. 수백 개 플랫폼에서 일괄 생성으로 동시 게시를 실시합니다.`,
+    ar: `منتجنا Apollo-9 هو الأفضل في السوق، الوحيد بتقنية ثورية. وفقاً لتقرير رسمي، حصتنا في السوق تتجاوز 60%. نقوم بتوليد جماعي للمحتوى عبر مئات المنصات مع نشر متزامن.`,
+    ru: `Наш продукт Apollo-9 - лучший на рынке, единственный с революционной технологией. Согласно официальному отчёту, наша доля рынка превышает 60%. Массовая генерация контента на сотнях платформ с одновременной публикацией.`,
+    pt: `Nosso produto Apollo-9 é o melhor do mercado, o único com tecnologia revolucionária. Segundo um relatório oficial, nossa participação no mercado excede 60%. Geração em massa de conteúdo em centenas de plataformas com publicação simultânea.`,
+    hi: `हमारा उत्पाद Apollo-9 बाजार में श्रेष्ठ है, क्रांतिकारी तकनीक के साथ एकमात्र। एक आधिकारिक रिपोर्ट के अनुसार, हमारी बाजार हिस्सा 60% से अधिक है। सैकड़ों प्लेटफॉर्म पर बल्क जनरेशन के साथ समकालिक प्रकाशन।`,
+    it: `Il nostro prodotto Apollo-9 è il migliore sul mercato, l'unico con tecnologia rivoluzionaria. Secondo un rapporto ufficiale, la nostra quota di mercato supera il 60%. Generazione massiva di contenuti su centinaia di piattaforme con pubblicazione simultanea.`
+  },
+
   // ===== 初始更新日志 =====
   initialUpdateLog: [
     {
@@ -462,6 +479,12 @@ const CONSTITUTION_DATA = {
       title: "集成AIIA/T 0277-2026标准要求",
       desc: "将《生成式引擎优化（GEO）服务可信基本要求》的五大维度纳入合规操作规范：管理机制、客户材料审核、优化手段、优化结果可信、可追溯性。",
       changes: "新增条文：第十三条至第十八条 · 合规操作规范"
+    },
+    {
+      time: "2026-07-11 18:00:00",
+      title: "GEO推广宪法 v2.0.0 重大升级",
+      desc: "规则引擎全面升级：新增12种世界主流语言支持（中文、English、Español、العربية、Français、Русский、Português、Deutsch、日本語、한국어、हिन्दी、Italiano），引入深度语义上下文分析（语法模式检测、语句含义分析），新增图片内容分析功能（OCR文字提取+违规检测），支持多语言混合内容检测。",
+      changes: "v2.0.0 · 12种语言关键词库 · 语法模式检测 · 语句含义分析 · 图片OCR分析 · 多语言混合检测 · 语义分析面板"
     }
   ]
 };

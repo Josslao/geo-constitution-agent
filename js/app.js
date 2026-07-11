@@ -336,7 +336,7 @@
     displayCheckResult(result);
   }
 
-  function displayCheckResult(result) {
+  function displayCheckResult(result, isImageAnalysis) {
     const container = document.getElementById('checkerResult');
 
     let resultClass = 'pass';
@@ -358,14 +358,67 @@
 
     const levelLabels = { critical: '致命', high: '高危', medium: '中危', low: '低危', info: '建议' };
 
+    // 语言检测结果
+    let langBadge = '';
+    if (result.language) {
+      const isMulti = result.detectedLanguages && result.detectedLanguages.length > 1;
+      langBadge = `<span class="language-badge ${isMulti ? 'multi' : ''}">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-width="1"/><path d="M2 6h8M6 2c1.5 1.5 1.5 6.5 0 8M6 2c-1.5 1.5-1.5 6.5 0 8" stroke="currentColor" stroke-width="0.8"/></svg>
+        ${result.languageName || result.language}${isMulti ? '（混合' + result.detectedLanguages.length + '种语言）' : ''}
+      </span>`;
+    }
+
     let html = `
       <div class="result-summary ${resultClass}">
         <div class="result-icon">${resultIcon}</div>
         <div class="result-title">${resultTitle}</div>
-        <div class="result-score">合规分数：${result.score}分 · 通过${result.passedCount}/${result.totalCount}条规则</div>
+        <div class="result-score">合规分数：${result.score}分 · 通过${result.passedCount || 0}/${result.totalCount || 0}条规则</div>
       </div>
       <div style="font-size:13px;color:var(--muted);padding:12px;background:var(--bg3);border-radius:6px;">${result.summary}</div>
+      ${langBadge ? `<div style="margin-top:8px;">${langBadge}</div>` : ''}
     `;
+
+    // 语义分析信息
+    if (result.semantic || (result.analysisDetails && result.analysisDetails.semantic)) {
+      const semantic = result.semantic || result.analysisDetails.semantic;
+      if (semantic && (semantic.grammarPatterns.length > 0 || semantic.semanticPatterns.length > 0 || semantic.exaggerationLevel > 0)) {
+        html += `
+          <div class="semantic-info-panel">
+            <h4>深度语义分析</h4>
+            <div class="semantic-stats">
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.exaggerationLevel}</div>
+                <div class="semantic-stat-label">夸张指数</div>
+              </div>
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.grammarPatterns.length}</div>
+                <div class="semantic-stat-label">语法模式</div>
+              </div>
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.semanticPatterns.length}</div>
+                <div class="semantic-stat-label">语句含义</div>
+              </div>
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.trustIndicators}</div>
+                <div class="semantic-stat-label">信任指标</div>
+              </div>
+            </div>
+            ${semantic.grammarPatterns.length > 0 ? `
+              <div style="font-size:12px;color:var(--muted);margin-top:8px;">语法模式：</div>
+              <div class="semantic-pattern-list">
+                ${semantic.grammarPatterns.map(p => `<span class="semantic-pattern-tag">${p.desc} (${p.count})</span>`).join('')}
+              </div>
+            ` : ''}
+            ${semantic.semanticPatterns.length > 0 ? `
+              <div style="font-size:12px;color:var(--muted);margin-top:8px;">语句含义：</div>
+              <div class="semantic-pattern-list">
+                ${semantic.semanticPatterns.map(p => `<span class="semantic-pattern-tag">${p.desc} (${p.count})</span>`).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+    }
 
     if (result.violations.length > 0) {
       html += '<div style="font-size:14px;font-weight:600;margin-top:4px;">违规项 (' + result.violations.length + ')</div>';
@@ -409,6 +462,288 @@
     if (result.violations.length === 0 && result.warnings.length === 0) {
       html += '<div style="text-align:center;padding:32px;color:var(--success);font-size:14px;">内容完全合规，未检测到任何风险。</div>';
     }
+
+    // 如果是图片分析，显示OCR提取的文字
+    if (isImageAnalysis && result.extractedText !== undefined) {
+      html += `
+        <div class="image-analysis-result">
+          <div class="image-analysis-header">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="7" r="1.5" stroke="currentColor" stroke-width="1"/><path d="M2 10L6 7L10 10L14 6" stroke="currentColor" stroke-width="1.5"/></svg>
+            OCR提取文字
+          </div>
+          ${result.extractedText ? `
+            <div class="ocr-text-display">${escapeHtml(result.extractedText)}</div>
+            <div class="ocr-meta">
+              ${result.analysisDetails && result.analysisDetails.ocrConfidence !== undefined ? `<span>识别置信度：${result.analysisDetails.ocrConfidence}%</span>` : ''}
+              ${result.analysisDetails && result.analysisDetails.ocrWords !== undefined ? `<span>识别词数：${result.analysisDetails.ocrWords}</span>` : ''}
+              ${result.detectedLanguages && result.detectedLanguages.length > 0 ? `<span>检测语言：${result.detectedLanguages.map(l => MULTI_LANG_LIBRARY[l] ? MULTI_LANG_LIBRARY[l].name : l).join('、')}</span>` : ''}
+            </div>
+          ` : '<div style="padding:16px;text-align:center;color:var(--muted);">图片中未提取到文字内容</div>'}
+        </div>
+      `;
+    }
+
+    container.innerHTML = html;
+  }
+
+  // ===== 图片内容分析 =====
+  let uploadedImageFile = null;
+
+  function handleImageUpload(file) {
+    if (!file) return;
+
+    const supportedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/bmp'];
+    if (!supportedTypes.includes(file.type)) {
+      showToast('不支持的图片格式，请上传PNG/JPG/WEBP/GIF/BMP格式', 'warn');
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('图片大小超过10MB限制', 'warn');
+      return;
+    }
+
+    uploadedImageFile = file;
+
+    // 显示预览
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      document.getElementById('imagePreview').src = e.target.result;
+      document.getElementById('imagePreviewContainer').style.display = 'block';
+      document.getElementById('imageAnalyzeActions').style.display = 'flex';
+      document.getElementById('imageUploadArea').style.display = 'none';
+
+      // 显示图片信息
+      const sizeKB = (file.size / 1024).toFixed(1);
+      const sizeMB = (file.size / 1024 / 1024).toFixed(1);
+      const sizeStr = file.size > 1024 * 1024 ? sizeMB + ' MB' : sizeKB + ' KB';
+      document.getElementById('imageInfo').innerHTML = `
+        <span>文件名：${escapeHtml(file.name)}</span>
+        <span>类型：${file.type}</span>
+        <span>大小：${sizeStr}</span>
+      `;
+    };
+    reader.readAsDataURL(file);
+
+    showToast('图片已加载，点击"分析图片内容"开始检测', 'info');
+  }
+
+  function removeImage() {
+    uploadedImageFile = null;
+    document.getElementById('imageFileInput').value = '';
+    document.getElementById('imagePreviewContainer').style.display = 'none';
+    document.getElementById('imageAnalyzeActions').style.display = 'none';
+    document.getElementById('imageUploadArea').style.display = 'block';
+    document.getElementById('ocrProgress').style.display = 'none';
+  }
+
+  async function analyzeImage() {
+    if (!uploadedImageFile) {
+      showToast('请先上传图片', 'warn');
+      return;
+    }
+
+    const langSelect = document.getElementById('checkerLanguage').value;
+    const targetLang = langSelect === 'auto' ? 'auto' : langSelect;
+
+    // 显示进度条
+    document.getElementById('ocrProgress').style.display = 'flex';
+    document.getElementById('ocrProgressFill').style.width = '0%';
+    document.getElementById('ocrProgressText').textContent = '正在加载OCR引擎...';
+    document.getElementById('btnAnalyzeImage').disabled = true;
+
+    try {
+      // 更新进度
+      document.getElementById('ocrProgressText').textContent = '正在识别文字...';
+
+      const result = await engine.checkImage(uploadedImageFile, targetLang);
+
+      // 更新进度
+      document.getElementById('ocrProgressFill').style.width = '100%';
+      document.getElementById('ocrProgressText').textContent = '识别完成！';
+
+      setTimeout(() => {
+        document.getElementById('ocrProgress').style.display = 'none';
+      }, 1000);
+
+      // 显示结果
+      displayImageAnalysisResult(result);
+    } catch (error) {
+      document.getElementById('ocrProgress').style.display = 'none';
+      showToast('图片分析失败：' + error.message, 'error');
+    } finally {
+      document.getElementById('btnAnalyzeImage').disabled = false;
+    }
+  }
+
+  function displayImageAnalysisResult(result) {
+    const container = document.getElementById('checkerResult');
+
+    if (!result.success && result.error) {
+      container.innerHTML = `
+        <div class="result-summary fail">
+          <div class="result-icon">✗</div>
+          <div class="result-title">图片分析失败</div>
+          <div class="result-score">${result.error}</div>
+        </div>
+        ${result.warnings && result.warnings.length > 0 ? result.warnings.map(w => `
+          <div class="violation-item ${w.level}">
+            <div class="violation-header">
+              <span class="violation-name">${w.name}</span>
+            </div>
+            <div class="violation-desc">${w.description}</div>
+            ${w.suggestion ? `<div class="violation-match" style="color:var(--success);">建议：${w.suggestion}</div>` : ''}
+          </div>
+        `).join('') : ''}
+      `;
+      return;
+    }
+
+    // 构造与文本检测类似的结果格式
+    let resultClass = 'pass';
+    let resultIcon = '✓';
+    let resultTitle = '图片内容通过检测';
+    if (result.violations.some(v => v.level === 'critical')) {
+      resultClass = 'fail';
+      resultIcon = '✗';
+      resultTitle = '图片存在严重违规';
+    } else if (result.violations.length > 0) {
+      resultClass = 'warn';
+      resultIcon = '!';
+      resultTitle = '图片存在违规风险';
+    } else if (result.warnings.length > 0) {
+      resultClass = 'warn';
+      resultIcon = '!';
+      resultTitle = '图片存在警告';
+    }
+
+    const levelLabels = { critical: '致命', high: '高危', medium: '中危', low: '低危', info: '建议' };
+
+    // 语言检测
+    let langBadge = '';
+    if (result.detectedLanguages && result.detectedLanguages.length > 0) {
+      const isMulti = result.detectedLanguages.length > 1;
+      const primaryLangName = result.analysisDetails.languageName ||
+        (MULTI_LANG_LIBRARY[result.analysisDetails.primaryLanguage] ?
+         MULTI_LANG_LIBRARY[result.analysisDetails.primaryLanguage].name : '未知');
+      langBadge = `<span class="language-badge ${isMulti ? 'multi' : ''}">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-width="1"/><path d="M2 6h8M6 2c1.5 1.5 1.5 6.5 0 8M6 2c-1.5 1.5-1.5 6.5 0 8" stroke="currentColor" stroke-width="0.8"/></svg>
+        ${primaryLangName}${isMulti ? '（混合' + result.detectedLanguages.length + '种语言）' : ''}
+      </span>`;
+    }
+
+    let html = `
+      <div class="result-summary ${resultClass}">
+        <div class="result-icon">${resultIcon}</div>
+        <div class="result-title">${resultTitle}</div>
+        <div class="result-score">图片违规：${result.violations.length}项 · 警告：${result.warnings.length}项</div>
+      </div>
+      ${result.imageInfo ? `
+        <div style="font-size:12px;color:var(--muted);padding:8px 12px;background:var(--bg3);border-radius:6px;margin-top:8px;">
+          图片：${escapeHtml(result.imageInfo.name)} · ${result.imageInfo.sizeFormatted} · ${result.imageInfo.type}
+        </div>
+      ` : ''}
+      ${langBadge ? `<div style="margin-top:8px;">${langBadge}</div>` : ''}
+    `;
+
+    // 语义分析信息
+    if (result.analysisDetails && result.analysisDetails.semantic) {
+      const semantic = result.analysisDetails.semantic;
+      if (semantic.grammarPatterns.length > 0 || semantic.semanticPatterns.length > 0 || semantic.exaggerationLevel > 0) {
+        html += `
+          <div class="semantic-info-panel">
+            <h4>深度语义分析</h4>
+            <div class="semantic-stats">
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.exaggerationLevel}</div>
+                <div class="semantic-stat-label">夸张指数</div>
+              </div>
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.grammarPatterns.length}</div>
+                <div class="semantic-stat-label">语法模式</div>
+              </div>
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.semanticPatterns.length}</div>
+                <div class="semantic-stat-label">语句含义</div>
+              </div>
+              <div class="semantic-stat-item">
+                <div class="semantic-stat-value">${semantic.trustIndicators}</div>
+                <div class="semantic-stat-label">信任指标</div>
+              </div>
+            </div>
+            ${semantic.grammarPatterns.length > 0 ? `
+              <div style="font-size:12px;color:var(--muted);margin-top:8px;">语法模式：</div>
+              <div class="semantic-pattern-list">
+                ${semantic.grammarPatterns.map(p => `<span class="semantic-pattern-tag">${p.desc} (${p.count})</span>`).join('')}
+              </div>
+            ` : ''}
+            ${semantic.semanticPatterns.length > 0 ? `
+              <div style="font-size:12px;color:var(--muted);margin-top:8px;">语句含义：</div>
+              <div class="semantic-pattern-list">
+                ${semantic.semanticPatterns.map(p => `<span class="semantic-pattern-tag">${p.desc} (${p.count})</span>`).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+    }
+
+    if (result.violations.length > 0) {
+      html += '<div style="font-size:14px;font-weight:600;margin-top:4px;">违规项 (' + result.violations.length + ')</div>';
+      html += '<div class="result-violations">';
+      result.violations.forEach(v => {
+        html += `
+          <div class="violation-item ${v.level}">
+            <div class="violation-header">
+              <span class="violation-name">${v.name}</span>
+              <span class="violation-level">${levelLabels[v.level] || v.level}</span>
+            </div>
+            <div class="violation-desc">${v.description}</div>
+            ${v.matchedKeywords && v.matchedKeywords.length > 0 ? `<div class="violation-match">命中关键词：${v.matchedKeywords.join('、')}</div>` : ''}
+            ${v.penalty ? `<div class="violation-match" style="color:var(--danger);">后果：${v.penalty}</div>` : ''}
+            ${v.suggestion ? `<div class="violation-match" style="color:var(--success);">建议：${v.suggestion}</div>` : ''}
+          </div>
+        `;
+      });
+      html += '</div>';
+    }
+
+    if (result.warnings.length > 0) {
+      html += '<div style="font-size:14px;font-weight:600;margin-top:12px;">警告项 (' + result.warnings.length + ')</div>';
+      html += '<div class="result-violations">';
+      result.warnings.forEach(w => {
+        html += `
+          <div class="violation-item ${w.level}">
+            <div class="violation-header">
+              <span class="violation-name">${w.name}</span>
+              <span class="violation-level">${levelLabels[w.level] || w.level}</span>
+            </div>
+            <div class="violation-desc">${w.description}</div>
+            ${w.matchedKeywords && w.matchedKeywords.length > 0 ? `<div class="violation-match">命中关键词：${w.matchedKeywords.join('、')}</div>` : ''}
+            ${w.suggestion ? `<div class="violation-match" style="color:var(--success);">建议：${w.suggestion}</div>` : ''}
+          </div>
+        `;
+      });
+      html += '</div>';
+    }
+
+    // OCR提取的文字
+    html += `
+      <div class="image-analysis-result">
+        <div class="image-analysis-header">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="7" r="1.5" stroke="currentColor" stroke-width="1"/><path d="M2 10L6 7L10 10L14 6" stroke="currentColor" stroke-width="1.5"/></svg>
+          OCR提取文字
+        </div>
+        ${result.extractedText ? `
+          <div class="ocr-text-display">${escapeHtml(result.extractedText)}</div>
+          <div class="ocr-meta">
+            ${result.analysisDetails && result.analysisDetails.ocrConfidence !== undefined ? `<span>识别置信度：${result.analysisDetails.ocrConfidence}%</span>` : ''}
+            ${result.analysisDetails && result.analysisDetails.ocrWords !== undefined ? `<span>识别词数：${result.analysisDetails.ocrWords}</span>` : ''}
+            ${result.detectedLanguages && result.detectedLanguages.length > 0 ? `<span>检测语言：${result.detectedLanguages.map(l => MULTI_LANG_LIBRARY[l] ? MULTI_LANG_LIBRARY[l].name : l).join('、')}</span>` : ''}
+          </div>
+        ` : '<div style="padding:16px;text-align:center;color:var(--muted);">图片中未提取到文字内容</div>'}
+      </div>
+    `;
 
     container.innerHTML = html;
   }
@@ -867,13 +1202,48 @@
         <div class="checker-empty">
           <svg width="64" height="64" viewBox="0 0 64 64" fill="none" opacity="0.3"><circle cx="32" cy="32" r="28" stroke="currentColor" stroke-width="2"/><path d="M22 32L29 39L42 26" stroke="currentColor" stroke-width="2"/></svg>
           <p>检测结果将在此显示</p>
+          <p style="font-size:12px;color:var(--muted2);margin-top:8px;">支持文本和图片内容分析</p>
         </div>
       `;
     });
     document.getElementById('btnSample').addEventListener('click', () => {
       document.getElementById('checkerInput').value = CONSTITUTION_DATA.sampleText;
-      showToast('已载入示例内容', 'info');
+      showToast('已载入中文示例内容', 'info');
     });
+    document.getElementById('btnSampleEn').addEventListener('click', () => {
+      document.getElementById('checkerInput').value = CONSTITUTION_DATA.sampleTextEn || 'Our product is the best in the world, ranked number one, and the only choice for industry-leading professionals. With guaranteed results, this revolutionary solution dominates the market with far ahead technology. According to an authoritative research report, our market share exceeds 99%. Act now - limited time offer! Free trial, then automatic charges apply. We have hundreds of platforms auto-generating content simultaneously with bulk publishing across all channels.';
+      showToast('English sample loaded', 'info');
+    });
+
+    // 图片上传
+    document.getElementById('imageUploadArea').addEventListener('click', () => {
+      document.getElementById('imageFileInput').click();
+    });
+    document.getElementById('imageFileInput').addEventListener('change', e => {
+      if (e.target.files && e.target.files[0]) {
+        handleImageUpload(e.target.files[0]);
+      }
+    });
+    // 拖拽上传
+    const uploadArea = document.getElementById('imageUploadArea');
+    uploadArea.addEventListener('dragover', e => {
+      e.preventDefault();
+      uploadArea.classList.add('dragover');
+    });
+    uploadArea.addEventListener('dragleave', () => {
+      uploadArea.classList.remove('dragover');
+    });
+    uploadArea.addEventListener('drop', e => {
+      e.preventDefault();
+      uploadArea.classList.remove('dragover');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleImageUpload(e.dataTransfer.files[0]);
+      }
+    });
+    // 移除图片
+    document.getElementById('btnRemoveImage').addEventListener('click', removeImage);
+    // 分析图片
+    document.getElementById('btnAnalyzeImage').addEventListener('click', analyzeImage);
 
     // 平台标签
     document.getElementById('platformTabs').addEventListener('click', e => {
