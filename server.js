@@ -27,7 +27,7 @@ const PORT = process.env.PORT || 3000;
 const MINIMAX_API_KEY = process.env.MINIMAX_API_KEY || '';
 const MINIMAX_API_URL = 'api.minimax.chat';
 const MINIMAX_API_PATH = '/v1/text/chatcompletion_v2';
-const MINIMAX_MODEL = 'MiniMax-Text-01';
+const MINIMAX_MODEL = 'MiniMax-M3';
 
 // ===== 尝试加载.env文件 =====
 function loadEnvFile() {
@@ -170,6 +170,43 @@ function proxyToMiniMax(req, res) {
             'Content-Type': 'application/json',
             'Access-Control-Allow-Origin': '*'
           });
+
+          // 检查MiniMax API返回的错误码
+          try {
+            const parsed = JSON.parse(responseData);
+            if (parsed.base_resp && parsed.base_resp.status_code) {
+              const statusCode = parsed.base_resp.status_code;
+              const statusMsg = parsed.base_resp.status_msg || '';
+
+              // 2056: Token Plan用量上限
+              if (statusCode === 2056) {
+                const errorResponse = JSON.stringify({
+                  error: 'MiniMax API配额已用尽',
+                  status_code: 2056,
+                  message: '您的Token Plan用量已达到上限，请升级套餐或购买积分后重试。',
+                  suggestion: '请前往MiniMax平台查看用量情况：https://platform.minimaxi.com/',
+                  fallback_available: true
+                });
+                res.end(errorResponse);
+                return;
+              }
+
+              // 2061: 模型不支持
+              if (statusCode === 2061) {
+                const errorResponse = JSON.stringify({
+                  error: '当前模型不可用',
+                  status_code: 2061,
+                  message: statusMsg,
+                  suggestion: '请检查API Key的套餐类型是否支持当前模型'
+                });
+                res.end(errorResponse);
+                return;
+              }
+            }
+          } catch (e) {
+            // JSON解析失败，直接返回原始数据
+          }
+
           res.end(responseData);
         });
       });

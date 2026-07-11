@@ -519,7 +519,7 @@ class GEOImageAnalyzer {
     // 通过本地代理服务器调用MiniMax API（解决CORS + 保护API Key）
     this.proxyEndpoint = '/api/analyze-image';
     this.healthEndpoint = '/api/health';
-    this.model = 'MiniMax-Text-01';
+    this.model = 'MiniMax-M3';
   }
 
   /**
@@ -570,22 +570,22 @@ class GEOImageAnalyzer {
       })
     });
 
-    if (!response.ok) {
-      const errText = await response.text();
-      let errMsg = `代理请求失败 (${response.status})`;
-      try {
-        const errJson = JSON.parse(errText);
-        if (errJson.message) errMsg += `: ${errJson.message}`;
-        else if (errJson.error) errMsg += `: ${errJson.error}`;
-      } catch {}
-      throw new Error(errMsg);
-    }
-
     const data = await response.json();
 
+    // 检查代理服务器返回的结构化错误
+    if (data.error) {
+      const error = new Error(data.message || data.error);
+      error.status_code = data.status_code;
+      error.suggestion = data.suggestion;
+      error.fallback_available = data.fallback_available;
+      throw error;
+    }
+
     // 检查MiniMax API返回的错误
-    if (data.base_resp && data.base_resp.status_code !== 0) {
-      throw new Error(`MiniMax API错误: ${data.base_resp.status_msg || data.base_resp.status_code}`);
+    if (data.base_resp && data.base_resp.status_code && data.base_resp.status_code !== 0) {
+      const error = new Error(`MiniMax API错误: ${data.base_resp.status_msg || data.base_resp.status_code}`);
+      error.status_code = data.base_resp.status_code;
+      throw error;
     }
 
     if (!data.choices || data.choices.length === 0) {
@@ -640,7 +640,7 @@ class GEOImageAnalyzer {
       imageInfo: {},
       analysisDetails: {
         engine: 'MiniMax Vision API',
-        model: 'MiniMax-Text-01'
+        model: 'MiniMax-M3'
       }
     };
 
@@ -808,14 +808,37 @@ class GEOImageAnalyzer {
 
       result.success = true;
     } catch (error) {
-      result.error = `图片分析失败：${error.message}`;
-      result.warnings.push({
-        ruleId: 'IMG-ERR-001',
-        name: 'MiniMax模型分析失败',
-        level: 'medium',
-        description: `图片分析失败：${error.message}。可能是网络问题、API配置问题或图片格式不支持。`,
-        suggestion: '请检查网络连接和API配置，或手动输入图片中的文字内容进行检测。'
-      });
+      // 根据错误类型提供不同的提示
+      if (error.status_code === 2056) {
+        // Token Plan配额用尽
+        result.error = `MiniMax API配额已用尽：${error.message}`;
+        result.warnings.push({
+          ruleId: 'IMG-ERR-QUOTA',
+          name: 'MiniMax模型配额不足',
+          level: 'high',
+          description: `您的Token Plan用量已达到上限。${error.suggestion || ''}`,
+          suggestion: '请前往MiniMax平台升级套餐或购买积分，然后重新分析图片。或在下方文本框手动输入图片中的文字进行检测。'
+        });
+      } else if (error.status_code === 2061) {
+        // 模型不支持
+        result.error = `模型不可用：${error.message}`;
+        result.warnings.push({
+          ruleId: 'IMG-ERR-MODEL',
+          name: 'MiniMax模型不可用',
+          level: 'high',
+          description: `当前API Key不支持此模型。${error.suggestion || ''}`,
+          suggestion: '请检查API Key的套餐类型，或更换支持的模型。'
+        });
+      } else {
+        result.error = `图片分析失败：${error.message}`;
+        result.warnings.push({
+          ruleId: 'IMG-ERR-001',
+          name: 'MiniMax模型分析失败',
+          level: 'medium',
+          description: `图片分析失败：${error.message}。可能是网络问题、API配置问题或图片格式不支持。`,
+          suggestion: '请检查网络连接和API配置，或手动输入图片中的文字内容进行检测。'
+        });
+      }
     }
 
     return result;
